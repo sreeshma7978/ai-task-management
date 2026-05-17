@@ -6,7 +6,8 @@ Production-style Laravel task management system for the senior machine test. It 
 
 - Laravel 13, PHP 8.3
 - MySQL for local/deployed environments
-- Blade + Tailwind CSS 4
+- Node 20.19+ or 22.12+ for the Vite asset build
+- Blade + Tailwind CSS
 - Laravel Breeze is installed as the auth starter dependency; the submitted screens keep a custom Blade UI to match the provided mockups.
 - REST APIs with Form Requests and API Resources
 - OpenAI chat completions when `OPENAI_API_KEY` is configured
@@ -26,16 +27,17 @@ The controller only coordinates HTTP concerns. Task data access is isolated behi
 
 ## AI Prompt
 
-`AIService::descriptionPrompt()` sends title, priority, status, and due date to OpenAI and expects JSON with a generated `description` when the form description is left blank.
+`AIService::descriptionPrompt()` sends title, priority, status, and due date to the configured AI provider and expects JSON with a generated `description` when the form description is left blank. The prompt asks for a user-facing task description that explains the work related to the title, expected outcome, next action, status/priority context, and due date without inventing APIs, teams, technologies, or project details.
 
 `AIService::prompt()` then sends this documented instruction for the saved task:
 
 ```text
-Create a specific, useful task summary for a project manager.
+Create a senior-level summary for a task management item after it has been created or updated.
 Return JSON with keys "ai_summary" and "ai_priority".
 Allowed ai_priority values: low, medium, high.
-The summary must be 2 concise sentences, mention the actual work requested,
-the current status, due date if present, and the main next action.
+The summary must be 2 concise sentences.
+Treat the input as a task assigned to someone.
+Use only the provided title, description, status, priority, and due date.
 ```
 
 It appends title, description, human priority, status, and due date. `AIService` uses native Gemini first when `GEMINI_API_KEY` is configured, then falls back to OpenAI when `OPENAI_API_KEY` is configured. This avoids slow OpenAI quota failures when Gemini is available. If no provider key can produce a response, it uses deterministic local fallbacks for description and summary so the machine test can still run. OpenAI requires a valid key with available API quota; Gemini can be configured with `GEMINI_API_KEY` and `GEMINI_MODEL` in `.env`.
@@ -93,6 +95,8 @@ Auth-specific code:
 
 Signup password policy requires at least 12 characters, uppercase and lowercase letters, numbers, symbols, confirmation, and Laravel's `uncompromised()` password check.
 
+Registration email validation uses Laravel's simple `email` rule rather than DNS validation, so valid addresses such as Gmail accounts are accepted reliably in local/dev environments.
+
 ## UI Fixes
 
 - Dashboard progress rings use dynamic task counts instead of fixed arcs.
@@ -134,4 +138,4 @@ Seeded credentials:
 php artisan test
 ```
 
-The feature tests cover task creation with no-key AI fallback, policy isolation for assigned users, and the API status endpoint. The unit AI service test verifies OpenAI bearer-token usage and verifies Gemini is used when OpenAI quota is exhausted.
+The feature tests cover task creation with no-key AI fallback, policy isolation for assigned users, and the API status endpoint. The unit AI service tests verify OpenAI bearer-token usage, Gemini-first provider selection, and prompt guardrails that prevent invented project/API details.

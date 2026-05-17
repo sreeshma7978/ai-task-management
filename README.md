@@ -1,46 +1,69 @@
 # AI Assisted Task Management System
 
-Production-style Laravel task management system for the senior machine test. It uses a repository contract, Eloquent repository implementation, service layer transactions, policies, Form Requests, API Resources, Blade, Tailwind CSS, and an AI summary service with OpenAI, native Gemini, and a local fallback when no provider key can produce a response.
+A Laravel task management application with role-based access, task CRUD, dashboard analytics, REST APIs, and AI-assisted task descriptions and summaries. The application uses a layered architecture with controllers, services, repository contracts, Eloquent repositories, Form Requests, policies, API Resources, Blade views, and Tailwind CSS.
+
+## Features
+
+- Task list dashboard with searchable and filterable task cards.
+- Create, edit, view, update status, and delete task workflows.
+- AI-generated task descriptions when the description field is left blank.
+- AI-generated task summaries and inferred AI priority for saved tasks.
+- Dashboard analytics with live task counts, dynamic progress rings, and monthly completion charts.
+- Monthly chart values available on hover and keyboard focus.
+- Admin user management view with task counts.
+- Role-based task visibility for admin and regular users.
+- Styled authentication screens for login and registration.
+- REST API endpoints with authenticated access and resource responses.
 
 ## Stack
 
-- Laravel 13, PHP 8.3
-- MySQL for local/deployed environments
-- Node 20.19+ or 22.12+ for the Vite asset build
-- Blade + Tailwind CSS
-- Laravel Breeze is installed as the auth starter dependency; the submitted screens keep a custom Blade UI to match the provided mockups.
-- REST APIs with Form Requests and API Resources
-- OpenAI chat completions when `OPENAI_API_KEY` is configured
-- Native Gemini `generateContent` support when `GEMINI_API_KEY` is configured
-- Local deterministic fallback only when no provider key can produce a response
+- Laravel 13 and PHP 8.3
+- MySQL for local and deployed environments
+- Blade and Tailwind CSS
+- Laravel Breeze authentication
+- Vite for frontend assets
+- OpenAI Chat Completions support
+- Native Gemini `generateContent` support
+- Deterministic local AI fallback when no provider key can produce a response
+
+Vite requires Node `20.19+` or `22.12+` for this dependency set.
 
 ## Architecture
 
-The controller only coordinates HTTP concerns. Task data access is isolated behind:
+Task data access is isolated behind a repository contract:
 
 - `app/Repositories/Contracts/TaskRepositoryInterface.php`
 - `app/Repositories/Eloquent/TaskRepository.php`
+
+Business flow lives in services:
+
 - `app/Services/TaskService.php`
 - `app/Services/AIService.php`
+- `app/Services/UserService.php`
+- `app/Services/AuthService.php`
 
-`TaskService` owns business flow and database transactions. It creates a task, asks `AIService` to generate a missing task description, then asks for AI summary fields and persists the AI output through the repository. On edit, it first checks whether submitted task data actually changed; if nothing changed, it returns the existing task without calling any AI provider or updating the database. If title, priority, status, due date, or assignee changes, the task description and AI summary are regenerated. Controllers do not call `Task::query()` or `Task::create()`.
+Controllers coordinate HTTP concerns only. `TaskService` owns create/update transactions, decides when AI should run, and persists generated AI fields through the repository.
 
-## AI Prompt
+On task creation, the service generates a description when none is provided, saves the task, generates the AI summary, and stores the AI priority. On task update, it compares submitted values with the existing task; if nothing changed, it skips the database update and does not call any AI provider. When meaningful task fields change, the description and summary are regenerated.
 
-`AIService::descriptionPrompt()` sends title, priority, status, and due date to the configured AI provider and expects JSON with a generated `description` when the form description is left blank. The prompt asks for a user-facing task description that explains the work related to the title, expected outcome, next action, status/priority context, and due date without inventing APIs, teams, technologies, or project details.
+## AI Workflow
 
-`AIService::prompt()` then sends this documented instruction for the saved task:
+`AIService` supports three provider paths:
 
-```text
-Create a senior-level summary for a task management item after it has been created or updated.
-Return JSON with keys "ai_summary" and "ai_priority".
-Allowed ai_priority values: low, medium, high.
-The summary must be 2 concise sentences.
-Treat the input as a task assigned to someone.
-Use only the provided title, description, status, priority, and due date.
+1. Gemini first when `GEMINI_API_KEY` is configured.
+2. OpenAI when `OPENAI_API_KEY` is configured and Gemini is not available or fails.
+3. Local deterministic fallback when no provider key can produce a response.
+
+The description prompt asks for a user-facing task description based on the task title, status, priority, and due date. It asks the model to explain the task, expected outcome, and next action without inventing APIs, teams, technologies, stakeholders, or project details.
+
+The summary prompt asks for JSON with:
+
+```json
+{
+  "ai_summary": "Two concise task-focused sentences.",
+  "ai_priority": "low|medium|high"
+}
 ```
-
-It appends title, description, human priority, status, and due date. `AIService` uses native Gemini first when `GEMINI_API_KEY` is configured, then falls back to OpenAI when `OPENAI_API_KEY` is configured. This avoids slow OpenAI quota failures when Gemini is available. If no provider key can produce a response, it uses deterministic local fallbacks for description and summary so the machine test can still run. OpenAI requires a valid key with available API quota; Gemini can be configured with `GEMINI_API_KEY` and `GEMINI_MODEL` in `.env`.
 
 Provider configuration:
 
@@ -51,20 +74,15 @@ GEMINI_API_KEY=
 GEMINI_MODEL=gemini-2.5-flash
 ```
 
-After changing provider keys, clear cached config:
+After changing provider keys, clear cached configuration:
 
 ```bash
 php artisan config:clear
 ```
 
-## Roles And Security
+## Validation
 
-- `admin`: full task visibility, update, and delete access
-- `user`: can only view and update assigned tasks
-
-Access is enforced by `app/Policies/TaskPolicy.php`. Validation is handled by `TaskStoreRequest`, `TaskUpdateRequest`, and `TaskStatusRequest`.
-
-Task create/edit validation requires:
+Task create and edit requests require:
 
 - title
 - priority
@@ -72,39 +90,24 @@ Task create/edit validation requires:
 - assigned user
 - due date on or after today
 
-Description is optional; leaving it blank lets AI generate it.
+Description is optional. If it is blank, AI generates a task description. If a user manually edits the description, the application preserves that value and regenerates the summary from it.
 
-## Authentication
+Registration uses simple email format validation with Laravel's `email` rule. Passwords require at least 12 characters with uppercase, lowercase, number, symbol, confirmation, and Laravel's `uncompromised()` password check.
 
-Laravel Breeze is installed and scaffolded with the Blade stack:
+## Roles
 
-```bash
-composer show laravel/breeze
-php artisan breeze:install blade
-```
+- `admin`: can view, create, update, and delete tasks across users, and can access the users page.
+- `user`: can only view and update tasks assigned to them.
 
-Breeze provides the active auth routes and controllers in `routes/auth.php` and `app/Http/Controllers/Auth/*`. The login/register Blade files were restyled to preserve the supplied UI mockups while keeping Breeze's route/controller flow.
+Access rules are enforced through `app/Policies/TaskPolicy.php`.
 
-Auth-specific code:
+## User Experience
 
-- `app/Http/Requests/Auth/LoginRequest.php`
-- `app/Http/Controllers/Auth/AuthenticatedSessionController.php`
-- `app/Http/Controllers/Auth/RegisteredUserController.php`
-- `resources/views/auth/login.blade.php`
-- `resources/views/auth/register.blade.php`
-
-Signup password policy requires at least 12 characters, uppercase and lowercase letters, numbers, symbols, confirmation, and Laravel's `uncompromised()` password check.
-
-Registration email validation uses Laravel's simple `email` rule rather than DNS validation, so valid addresses such as Gmail accounts are accepted reliably in local/dev environments.
-
-## UI Fixes
-
-- Dashboard progress rings use dynamic task counts instead of fixed arcs.
-- Monthly completion bars show the count on hover/focus.
-- Pagination Previous/Next controls are styled for the dark task-list UI.
-- Login remember-me checkbox is sized correctly and aligned with its label.
-- Create/edit pages align with the task-list workspace and sidebar.
-- Task create/update redirects back to the task list after saving.
+- Create and edit screens share the same workspace layout as the task list.
+- Create/update redirects back to the task list with a status message.
+- The sidebar shows user navigation, live task counts, progress rings, and monthly completion charts.
+- Pagination controls are styled for the dark dashboard UI.
+- Login and registration screens use the same visual direction as the main app.
 
 ## API Endpoints
 
@@ -113,7 +116,7 @@ Registration email validation uses Laravel's simple `email` rule rather than DNS
 - `PATCH /api/tasks/{id}/status`
 - `GET /api/tasks/{id}/ai-summary`
 
-All endpoints return `TaskResource` payloads and use authenticated requests.
+All endpoints require authentication and return `TaskResource` payloads.
 
 ## Local Setup
 
@@ -138,4 +141,4 @@ Seeded credentials:
 php artisan test
 ```
 
-The feature tests cover task creation with no-key AI fallback, policy isolation for assigned users, and the API status endpoint. The unit AI service tests verify OpenAI bearer-token usage, Gemini-first provider selection, and prompt guardrails that prevent invented project/API details.
+The test suite covers task creation with AI fallback, task visibility policies, API status updates, authentication, registration, and AI provider behavior. The AI service tests verify OpenAI bearer-token usage, Gemini-first provider selection, and prompt guardrails that keep generated content task-focused.
